@@ -12,6 +12,8 @@ const el = {
   score: document.getElementById('score'),
   drum: document.getElementById('drum'),
   sway: document.getElementById('sway'),
+  best: document.getElementById('best'),
+  streak: document.getElementById('streak'),
   log: document.getElementById('log'),
   overlay: document.getElementById('overlay'),
   oTitle: document.getElementById('overlay-title'),
@@ -19,10 +21,10 @@ const el = {
   oBtn: document.getElementById('overlay-btn'),
 };
 
-const TOTAL_STATIONS = 5;
-const ROUND_TIME = 110;
+const TOTAL_STATIONS = 8;
+const ROUND_TIME = 140;
 const HOLD_NEED = 1.0;
-const TOLERANCE = 0.25; // degrees
+const TOLERANCES = [0.25, 0.24, 0.22, 0.20, 0.18, 0.16, 0.14, 0.12];
 const PX_PER_DEG = 9;
 
 let W = 900;
@@ -45,7 +47,70 @@ const state = {
   keys: new Set(),
   flash: 0,
   best: [],
+  tolerance: TOLERANCES[0],
+  streak: 0,
 };
+
+/* ------------------------------------------------ persisted progression */
+
+const STORE_KEY = 'gamehub:g1445:v2';
+const prefs = (() => {
+  try {
+    return Object.assign({ best: 0, muted: false, plays: 0 }, JSON.parse(localStorage.getItem(STORE_KEY)) || {});
+  } catch (e) {
+    return { best: 0, muted: false, plays: 0 };
+  }
+})();
+
+function savePrefs() {
+  try { localStorage.setItem(STORE_KEY, JSON.stringify(prefs)); } catch (e) { /* storage blocked */ }
+}
+
+function commitScore(score) {
+  prefs.plays += 1;
+  const record = score > prefs.best;
+  if (record) prefs.best = score;
+  savePrefs();
+  return record;
+}
+
+function ratingHtml(score) {
+  const stars = score >= 2200 ? 3 : score >= 1300 ? 2 : 1;
+  const label = stars === 3 ? 'Master navigator' : stars === 2 ? 'Steady hand on the drum' : 'Learning the fjord';
+  return '<span class="rating">' + '★'.repeat(stars) + '☆'.repeat(3 - stars) + ' · ' + label + '</span><br />';
+}
+
+let audio = null;
+function tone(freq, dur, type, gain) {
+  if (prefs.muted) return;
+  try {
+    audio = audio || new (window.AudioContext || window.webkitAudioContext)();
+    if (audio.state === 'suspended') audio.resume();
+    const t = audio.currentTime;
+    const osc = audio.createOscillator();
+    const amp = audio.createGain();
+    osc.type = type || 'triangle';
+    osc.frequency.setValueAtTime(freq, t);
+    osc.frequency.exponentialRampToValueAtTime(Math.max(50, freq * 0.7), t + dur);
+    amp.gain.setValueAtTime(0.0001, t);
+    amp.gain.exponentialRampToValueAtTime(gain || 0.06, t + 0.012);
+    amp.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    osc.connect(amp).connect(audio.destination);
+    osc.start(t);
+    osc.stop(t + dur + 0.03);
+  } catch (e) { /* audio unavailable */ }
+}
+
+const sfx = {
+  gem: () => tone(420, 0.09, 'triangle', 0.05),
+  lock: () => { tone(640, 0.14, 'sine', 0.06); setTimeout(() => tone(960, 0.16, 'sine', 0.05), 100); },
+  hit: () => tone(150, 0.3, 'sawtooth', 0.07),
+  wave: () => [523, 659, 784].forEach((f, i) => setTimeout(() => tone(f, 0.16, 'triangle', 0.05), i * 90)),
+  win: () => [523, 659, 784, 1047].forEach((f, i) => setTimeout(() => tone(f, 0.22, 'sine', 0.06), i * 110)),
+  lose: () => [330, 262, 196].forEach((f, i) => setTimeout(() => tone(f, 0.3, 'sawtooth', 0.06), i * 140)),
+};
+
+let paused = false;
 
 /* ---------------------------------------------------------------- setup */
 
@@ -62,7 +127,8 @@ function resize() {
 function cy() { return H * 0.5; }
 
 function roll() {
-  return Math.sin(state.time * 0.72) * 1.8 + Math.sin(state.time * 1.83 + 0.6) * 0.65;
+  const swell = 1 + state.station * 0.16;
+  return (Math.sin(state.time * 0.72) * 1.8 + Math.sin(state.time * 1.83 + 0.6) * 0.65) * swell;
 }
 
 // Error in degrees between the drum sighting (compensated for roll) and the true angle.
@@ -82,6 +148,7 @@ function newStation() {
   state.drum = Math.max(0, Math.min(70, state.trueAngle + (Math.random() - 0.5) * 26));
   state.hold = 0;
   state.flash = 0;
+  state.tolerance = TOLERANCES[Math.min(TOLERANCES.length - 1, state.station)];
 }
 
 function syncHud() {
@@ -90,6 +157,8 @@ function syncHud() {
   el.score.textContent = String(state.score);
   el.drum.textContent = formatAngle(state.drum);
   el.sway.textContent = '±' + Math.abs(state.roll).toFixed(1) + '°';
+  if (el.best) el.best.textContent = String(prefs.best);
+  if (el.streak) el.streak.textContent = String(state.streak);
 }
 
 function setLog(text) {
@@ -110,6 +179,8 @@ function resetGame() {
   state.score = 0;
   state.clock = ROUND_TIME;
   state.best = [];
+  state.streak = 0;
+  state.tolerance = TOLERANCES[0];
   newStation();
   syncHud();
   setLog('Bring the reflected horizon down onto the true horizon.');
@@ -120,25 +191,35 @@ function resetGame() {
 
 function lockStation() {
   const err = Math.abs(state.alignError);
-  const quality = Math.max(0, 1 - err / TOLERANCE);
+  const quality = Math.max(0, 1 - err / state.tolerance);
   const points = Math.round(120 + quality * 180);
-  state.score += points;
+  const perfect = err < 0.08;
+  if (perfect) state.streak += 1; else state.streak = 0;
+  const streakBonus = perfect ? 50 * state.streak : 0;
+  state.score += points + streakBonus;
   state.completed += 1;
   state.best.push(err);
   state.hold = 0;
   state.flash = 1;
+  sfx.lock();
   syncHud();
 
   setLog('Station ' + state.completed + ' fixed at ' + formatAngle(state.trueAngle) +
-    ' · ' + err.toFixed(2) + '° error · +' + points + ' pts.');
+    ' · ' + err.toFixed(2) + '° error · +' + points + (streakBonus ? ' (+' + streakBonus + ' streak)' : '') + ' pts.');
 
   if (state.completed >= TOTAL_STATIONS) {
     state.mode = 'won';
     const mean = state.best.reduce((s, v) => s + v, 0) / state.best.length;
+    const record = commitScore(state.score);
+    sfx.win();
     showOverlay(
       'Channel charted',
-      'Five stations fixed with a mean alignment error of <b>' + mean.toFixed(2) +
-        '°</b>.<br />Score <b>' + state.score + '</b>.',
+      ratingHtml(state.score) +
+        'Eight stations fixed with a mean alignment error of <b>' + mean.toFixed(2) +
+        '°</b>.<br />Score <b>' + state.score + '</b>.' +
+        (state.streak > 1 ? ' · streak ×' + state.streak : '') + '<br />' +
+        (record ? 'New personal best!' : 'Personal best <b>' + prefs.best + '</b>.') +
+        '<br />Best run: ' + prefs.best + '.',
       'Sail again'
     );
     return;
@@ -150,10 +231,15 @@ function lockStation() {
 
 function endRound() {
   state.mode = 'lost';
+  const record = commitScore(state.score);
+  sfx.lose();
   showOverlay(
     'Sunset on the fjord',
-    'Fixed <b>' + state.completed + ' of ' + TOTAL_STATIONS + '</b> stations · score <b>' +
-      state.score + '</b>.',
+    ratingHtml(state.score) +
+      'Fixed <b>' + state.completed + ' of ' + TOTAL_STATIONS + '</b> stations · score <b>' +
+      state.score + '</b>.' +
+      (record ? '<br />New personal best!' : '<br />Personal best <b>' + prefs.best + '</b>.') +
+      '<br />Best run: ' + prefs.best + '.',
     'Try again'
   );
 }
@@ -184,7 +270,7 @@ function update(dt) {
 
   state.alignError = alignmentError();
 
-  if (Math.abs(state.alignError) <= TOLERANCE) {
+  if (Math.abs(state.alignError) <= state.tolerance) {
     state.hold += dt;
     if (state.hold >= HOLD_NEED) lockStation();
   } else {
@@ -317,7 +403,7 @@ function drawScope() {
   ctx.stroke();
 
   // Error indicator
-  ctx.fillStyle = Math.abs(err) <= TOLERANCE ? '#6fd3c4' : Math.abs(err) < 4 ? '#e0c07a' : '#ff8f7a';
+  ctx.fillStyle = Math.abs(err) <= state.tolerance ? '#6fd3c4' : Math.abs(err) < 4 ? '#e0c07a' : '#ff8f7a';
   ctx.beginPath();
   ctx.arc(cx + r * 0.72, centerY + Math.max(-r + 12, Math.min(r - 12, err * PX_PER_DEG)), 6, 0, Math.PI * 2);
   ctx.fill();
@@ -384,8 +470,9 @@ let last = performance.now();
 function frame(now) {
   const dt = Math.min(0.05, (now - last) / 1000);
   last = now;
-  update(dt);
+  if (!paused) update(dt);
   draw();
+  if (paused) drawPausedFrame();
   requestAnimationFrame(frame);
 }
 
@@ -435,7 +522,6 @@ window.addEventListener('blur', () => state.keys.clear());
 
 el.oBtn.addEventListener('click', resetGame);
 window.addEventListener('resize', resize);
-
 resize();
 state.roll = roll();
 syncHud();
