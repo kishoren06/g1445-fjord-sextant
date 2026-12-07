@@ -12,12 +12,18 @@
     <div class="hud-left">
       <span class="gid">G1445</span>
       <h1>Fjord Sextant</h1>
-      <span class="genre">Physics Puzzle · Easy</span>
+      <span class="genre">Physics Puzzle · Medium</span>
+    </div>
+    <div class="hud-tools">
+      <button id="btn-pause" class="hud-btn" type="button" aria-pressed="false">Pause</button>
+      <button id="btn-mute" class="hud-btn" type="button" aria-pressed="true">Sound on</button>
     </div>
     <div class="stats">
-      <div class="stat"><span class="label">Stations</span><span id="stations" class="value">0 / 5</span></div>
-      <div class="stat"><span class="label">Time</span><span id="clock" class="value">110s</span></div>
+      <div class="stat"><span class="label">Stations</span><span id="stations" class="value">0 / 8</span></div>
+      <div class="stat"><span class="label">Time</span><span id="clock" class="value">140s</span></div>
       <div class="stat"><span class="label">Score</span><span id="score" class="value">0</span></div>
+      <div class="stat"><span class="label">Streak</span><span id="streak" class="value">0</span></div>
+      <div class="stat best"><span class="label">Best</span><span id="best" class="value">0</span></div>
     </div>
   </header>
 
@@ -33,7 +39,9 @@
         <p id="overlay-body">
           Rotate the index mirror until the reflected horizon sits exactly on the
           true horizon, then hold it steady.<br />
-          Your boat rolls — the true horizon moves, so correct as you hold.
+          Your boat rolls — the true horizon moves, so correct as you hold. Eight
+          stations, and the swell and tolerance tighten as you progress. Hold
+          under 0.08° for a streak bonus.
         </p>
         <button id="overlay-btn" type="button">Take a sighting</button>
       </div>
@@ -43,9 +51,9 @@
   <footer class="console">
     <div>
       <h2>Sighting log</h2>
-      <p id="log">Five fjord channel stations to fix.</p>
+      <p id="log">Eight fjord channel stations to fix.</p>
     </div>
-    <p class="tip">Drag the scope or use <kbd>↑</kbd><kbd>↓</kbd> · <kbd>Shift</kbd> for coarse</p>
+    <p class="tip">Drag the scope or use <kbd>↑</kbd><kbd>↓</kbd> · <kbd>Shift</kbd> for coarse · <kbd>P</kbd> pause · <kbd>M</kbd> mute · <kbd>R</kbd> restart</p>
   </footer>
 </div>
 <script src="game.js"></script>
